@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>文档管理 — {{ site_name }}</title>
+    <link href="/static/css/abc.css" rel="stylesheet">
+    <style>
+        .admin-bar { max-width: 960px; margin: 1.5em auto 1em; padding: 0 1em; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5em; }
+        .admin-bar a { color: #666; }
+        .admin-table-wrap { max-width: 960px; margin: 0 auto 3em; padding: 0 1em; }
+        table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 6px; overflow: hidden; box-shadow: 0 0 8px #e4e4e4; border: 1px solid #ddd; }
+        th, td { text-align: left; padding: .55em .7em; border-bottom: 1px solid #eee; font-size: 14px; }
+        th { background: #f7f7f7; color: #444; font-weight: 600; }
+        tr:last-child td { border-bottom: none; }
+        code { font-size: 13px; word-break: break-all; }
+        .badge { font-size: 12px; padding: .15em .45em; border-radius: 3px; background: #e8e8e8; color: #555; }
+        .badge-ro { background: #fdebd0; color: #7d6608; }
+        form.inline { display: inline; margin: 0; }
+        button.linkish { background: none; border: none; color: #2980b9; cursor: pointer; padding: 0; font-size: inherit; text-decoration: underline; }
+        button.danger { color: #c0392b; }
+        .flash { max-width: 960px; margin: 0 auto 1em; padding: 0 1em; }
+        .flash p { margin: .35em 0; padding: .5em .75em; border-radius: 4px; font-size: 14px; }
+        .flash .ok { background: #e8f8f0; color: #1e8449; border: 1px solid #a9dfbf; }
+        .flash .err { background: #fdedec; color: #922b21; border: 1px solid #f5b7b1; }
+    </style>
+</head>
+<body>
+<div class="admin-bar">
+    <span><strong>{{ site_name }}</strong> 文档列表</span>
+    <span>
+        <a href="/">返回站点</a>
+        ·
+        <form class="inline" method="post" action="{{ url_for('admin.logout') }}">
+            <button type="submit" class="linkish">退出</button>
+        </form>
+    </span>
+</div>
+{% with messages = get_flashed_messages(with_categories=true) %}
+{% if messages %}
+<div class="flash">
+    {% for cat, msg in messages %}
+    <p class="{{ cat }}">{{ msg }}</p>
+    {% endfor %}
+</div>
+{% endif %}
+{% endwith %}
+<div class="admin-table-wrap">
+    {% if pages|length == 0 %}
+    <p style="color:#777;">暂无已保存的页面（空库或尚未有人编辑过文档）。</p>
+    {% else %}
+    <table>
+        <thead>
+            <tr>
+                <th style="width: 1%;"><input id="select_all" type="checkbox" aria-label="全选"></th>
+                <th>页面 ID</th>
+                <th>正文长度（字节）</th>
+                <th>状态</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for pid, byte_len, ro in pages %}
+            <tr>
+                <td><input class="page_checkbox" type="checkbox" name="page_ids" value="{{ pid|e }}"></td>
+                <td><code>{{ pid|e }}</code> <a href="/{{ pid|urlencode }}" target="_blank" rel="noopener noreferrer">打开</a></td>
+                <td>{{ byte_len }}</td>
+                <td>{% if ro %}<span class="badge badge-ro">只读</span>{% else %}<span class="badge">可编辑</span>{% endif %}</td>
+                <td>
+                    <form class="inline" method="post" action="{{ url_for('admin.page_readonly', page_id=pid) }}">
+                        {% if ro %}
+                        <input type="hidden" name="readonly" value="0">
+                        <button type="submit" class="linkish">允许编辑</button>
+                        {% else %}
+                        <input type="hidden" name="readonly" value="1">
+                        <button type="submit" class="linkish">设为只读</button>
+                        {% endif %}
+                    </form>
+                    ·
+                    <form class="inline" method="post" action="{{ url_for('admin.page_delete', page_id=pid) }}" onsubmit="return confirm('确定删除该文档？不可恢复。');">
+                        <button type="submit" class="linkish danger">删除</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    <div style="max-width: 960px; margin: 1em auto 0; padding: 0 1em; display:flex; gap:.75em; align-items:center; justify-content:flex-end; flex-wrap:wrap;">
+        <button id="delete_all_btn" type="button" class="linkish danger" style="font-size:14px; text-decoration:none; border:1px solid #c0392b; padding:.35em .7em; border-radius:4px; background:#fff; cursor:pointer;">
+            全选删除页面
+        </button>
+    </div>
+    <script>
+        const selectAll = document.getElementById("select_all");
+        const checkboxes = () => Array.from(document.getElementsByClassName("page_checkbox"));
+
+        if (selectAll) {
+            selectAll.addEventListener("change", () => {
+                for (const cb of checkboxes()) cb.checked = !!selectAll.checked;
+            });
+        }
+
+        const deleteAllBtn = document.getElementById("delete_all_btn");
+        if (deleteAllBtn) {
+            deleteAllBtn.addEventListener("click", async () => {
+                const cbs = checkboxes();
+                if (!cbs.length) return;
+                for (const cb of cbs) cb.checked = true;
+
+                const pageIds = cbs.map(cb => cb.value);
+                const ok = confirm("确定删除选中的所有页面？不可恢复。当前选中数量：" + pageIds.length);
+                if (!ok) return;
+
+                const body = new URLSearchParams();
+                for (const pid of pageIds) body.append("page_ids", pid);
+
+                await fetch("{{ url_for('admin.batch_delete') }}", {
+                    method: "POST",
+                    headers: {"Content-Type": "application/x-www-form-urlencoded"},
+                    body: body,
+                    credentials: "same-origin"
+                }).then(() => window.location.reload());
+            });
+        }
+    </script>
+    {% endif %}
+</div>
+</body>
+</html>
